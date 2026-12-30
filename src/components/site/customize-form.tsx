@@ -24,6 +24,13 @@ import {
   TRIP_DURATIONS,
   whatsappLink,
 } from "@/lib/site-config";
+import {
+  sendIntake,
+  adultsFromGroupSize,
+  tripTypeFromTravelerType,
+  monthToTravelDate,
+  capForCrm,
+} from "@/lib/intake";
 
 const PHONE_RE = /^[+\d][\d\s-]{7,14}$/;
 
@@ -63,6 +70,7 @@ export function CustomizeForm({
     travelerType: "",
     budget: "",
     notes: "",
+    hp: "", // honeypot — hidden anti-bot field, stays empty for humans
   }));
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
 
@@ -99,9 +107,39 @@ export function CustomizeForm({
     if (values.notes.trim()) lines.push(`Notes: ${values.notes.trim()}`);
     lines.push("", "Please share a plan. Thanks!");
 
+    // CRM intake (fire-and-forget, never blocks WhatsApp): the trip brief is
+    // stored in Davis Operations even if the visitor never hits "send" in
+    // WhatsApp. No-op when NEXT_PUBLIC_CRM_ENDPOINT is not set.
+    const intake = sendIntake({
+      name: capForCrm(values.name.trim(), 80),
+      phone: values.phone.trim(),
+      destination: values.destination,
+      trip_type: tripTypeFromTravelerType(values.travelerType),
+      travel_date: monthToTravelDate(values.month),
+      adults: adultsFromGroupSize(values.group),
+      budget: values.budget,
+      notes: capForCrm(
+        [
+          preselectedPackage
+            ? `Starting point: ${preselectedPackage.name} (${pkgSlug})`
+            : "",
+          values.month ? `Travel month: ${values.month}` : "",
+          values.duration ? `Trip length: ${values.duration}` : "",
+          values.group ? `Group size: ${values.group}` : "",
+          values.travelerType ? `Traveller type: ${values.travelerType}` : "",
+          values.notes.trim() ? `Notes: ${values.notes.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        1000,
+      ),
+      website: values.hp,
+    });
+
     track("customize_submit", {
       form: "customize",
       destination: values.destination || "unspecified",
+      intake,
       ...(preselectedPackage ? { package: pkgSlug ?? "" } : {}),
     });
 
@@ -247,6 +285,19 @@ export function CustomizeForm({
           placeholder="Must-visit places, hotel preferences, food needs, celebrations on the trip…"
         />
       </div>
+
+      {/* CRM honeypot — real users never see this field; bots fill it and
+          the CRM silently drops the submission. */}
+      <input
+        type="text"
+        name="website"
+        value={values.hp}
+        onChange={(e) => set("hp", e.target.value)}
+        className="hidden"
+        tabIndex={-1}
+        autoComplete="off"
+        aria-hidden="true"
+      />
 
       <Button
         type="submit"
