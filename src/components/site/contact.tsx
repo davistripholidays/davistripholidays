@@ -21,6 +21,13 @@ import {
   whatsappLink,
 } from "@/lib/site-config";
 import { track } from "@/lib/analytics";
+import {
+  sendIntake,
+  intakeEnabled,
+  adultsFromGroupSize,
+  tripTypeFromGroupSize,
+  capForCrm,
+} from "@/lib/intake";
 
 const PHONE_RE = /^[+\d][\d\s-]{7,14}$/;
 
@@ -41,6 +48,7 @@ export function Contact() {
     month: "",
     group: "",
     notes: "",
+    hp: "", // honeypot — hidden anti-bot field, stays empty for humans
   });
   const [errors, setErrors] = useState<{ name?: string; phone?: string }>({});
 
@@ -77,9 +85,32 @@ export function Contact() {
       lines.push(`Notes: ${values.notes.trim()}`);
     }
 
+    // CRM intake (fire-and-forget, never blocks WhatsApp): the lead is
+    // stored in Davis Operations even if the visitor never hits "send" in
+    // WhatsApp. No-op when NEXT_PUBLIC_CRM_ENDPOINT is not set.
+    const intake = sendIntake({
+      name: capForCrm(values.name.trim(), 80),
+      phone: values.phone.trim(),
+      destination: values.destination,
+      trip_type: tripTypeFromGroupSize(values.group),
+      adults: adultsFromGroupSize(values.group),
+      notes: capForCrm(
+        [
+          `When: ${values.month.trim() || "Flexible"}`,
+          `Travellers: ${values.group || "Not specified"}`,
+          values.notes.trim() ? `Notes: ${values.notes.trim()}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        1000,
+      ),
+      website: values.hp,
+    });
+
     track("enquiry_submit", {
       form: "contact",
       destination: values.destination || "unspecified",
+      intake,
     });
     window.open(whatsappLink(lines.join("\n")), "_blank", "noopener");
     toast({
@@ -283,6 +314,19 @@ export function Contact() {
               </div>
             </div>
 
+            {/* CRM honeypot — real users never see this field; bots fill it
+                and the CRM silently drops the submission. */}
+            <input
+              type="text"
+              name="website"
+              value={values.hp}
+              onChange={(e) => set("hp", e.target.value)}
+              className="hidden"
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+            />
+
             <div className="mt-6 flex flex-col items-start gap-3 sm:mt-8">
               {/* R10: submit is now a solid editorial button — a form's
                   submit must look like a button (affordance). */}
@@ -294,7 +338,9 @@ export function Contact() {
                 <ArrowUpRight className="h-4 w-4" aria-hidden />
               </button>
               <p className="text-[12px] leading-[1.5] text-[var(--ink-soft)]">
-                Opens WhatsApp with your details pre-filled — nothing is stored.
+                {intakeEnabled()
+                  ? "Opens WhatsApp with your details pre-filled — and your enquiry reaches our team directly, so we can call you back even if the message never sends."
+                  : "Opens WhatsApp with your details pre-filled — nothing is stored."}
               </p>
             </div>
           </motion.form>
